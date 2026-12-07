@@ -9,7 +9,7 @@ import seaborn as sns
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from sklearn.metrics import roc_curve
+from sklearn.metrics import roc_auc_score, roc_curve
 
 from .config import COST_PER_CALL, MONTH_ORDER
 from .stats_utils import crude_odds_ratio, gain_lift, group_rate, wilson_interval
@@ -60,6 +60,86 @@ def outcome_base(frame: pd.DataFrame) -> Figure:
     return fig
 
 
+def _label_group_rates(ax: plt.Axes, s: pd.DataFrame, focus: np.ndarray) -> None:
+    """Add each group rate and sample size beside its bar.
+
+    Returns:
+        None.
+    """
+    for i, row in s.iterrows():
+        ax.text(
+            min(row.hi * 100 + 0.6, ax.get_xlim()[1] - 5),
+            i,
+            f"{row.rate:.1%} · n={row.n:,}",
+            va="center",
+            fontsize=9,
+            weight="bold" if focus[i] else "normal",
+            color="#20252A" if focus[i] else "#777",
+        )
+
+
+def _add_group_rate_legend(ax: plt.Axes, baseline: float) -> None:
+    """Add the consistent color key and overall-rate reference label.
+
+    Returns:
+        None.
+    """
+    ax.legend(
+        handles=[
+            Patch(color=COLORS["orange"], label="Above baseline"),
+            Patch(color=COLORS["blue"], label="Below baseline"),
+            Patch(color="#C9CDD1", label="Other groups"),
+            Line2D([0], [0], color=COLORS["gray"], ls="--", label=f"Baseline {baseline:.1%}"),
+        ],
+        frameon=False,
+        fontsize=9,
+        loc="lower right",
+    )
+
+
+def _draw_group_rate_panel(
+    ax: plt.Axes, frame: pd.DataFrame, col: str, title: str, baseline: float
+) -> None:
+    """Question this chart panel answers: how does the rate differ in this group? RQ1; read bars as rates and whiskers as Wilson intervals.
+
+    Args:
+        ax: Matplotlib axes receiving this panel.
+        frame: Full prepared data used for group rates.
+        col: Category column represented in the panel.
+        title: Human-readable panel heading.
+        baseline: Overall subscription rate for reference.
+    Returns:
+        None.
+    """
+    s = group_rate(frame, col, 100)
+    y = np.arange(len(s))
+    focus = np.zeros(len(s), dtype=bool)
+    focus[np.argsort(-s.rate.to_numpy())[:2]] = True
+    focus[np.argmin(s.rate.to_numpy())] = True
+    colors = [
+        (COLORS["orange"] if r >= baseline else COLORS["blue"]) if focus[i] else "#C9CDD1"
+        for i, r in enumerate(s.rate)
+    ]
+    ax.barh(y, s.rate * 100, color=colors, height=0.68)
+    ax.errorbar(
+        s.rate * 100,
+        y,
+        xerr=np.vstack([(s.rate - s.lo) * 100, (s.hi - s.rate) * 100]),
+        fmt="none",
+        ecolor="#30363B",
+        capsize=2,
+        lw=1,
+    )
+    ax.axvline(baseline * 100, color=COLORS["gray"], ls="--", lw=1.2)
+    ax.set_yticks(y, s[col].astype(str))
+    ax.set_xlabel("Subscription rate (%)")
+    ax.set_title(title, loc="left", weight="bold")
+    ax.set_xlim(0, max(50, float(s.hi.max() * 100 + 9)))
+    ax.spines[["top", "right"]].set_visible(False)
+    _label_group_rates(ax, s, focus)
+    _add_group_rate_legend(ax, baseline)
+
+
 def group_rates(frame: pd.DataFrame) -> Figure:
     """Compare subscription rates across channel, job, and education (RQ1).
 
@@ -71,52 +151,7 @@ def group_rates(frame: pd.DataFrame) -> Figure:
     for ax, col, title in zip(
         axes, ["contact", "job", "education"], ["Contact channel", "Job", "Education"]
     ):
-        s = group_rate(frame, col, 100)
-        y = np.arange(len(s))
-        focus = np.zeros(len(s), dtype=bool)
-        focus[np.argsort(-s.rate.to_numpy())[:2]] = True
-        focus[np.argmin(s.rate.to_numpy())] = True
-        colors = [
-            (COLORS["orange"] if r >= baseline else COLORS["blue"]) if focus[i] else "#C9CDD1"
-            for i, r in enumerate(s.rate)
-        ]
-        ax.barh(y, s.rate * 100, color=colors, height=0.68)
-        ax.errorbar(
-            s.rate * 100,
-            y,
-            xerr=np.vstack([(s.rate - s.lo) * 100, (s.hi - s.rate) * 100]),
-            fmt="none",
-            ecolor="#30363B",
-            capsize=2,
-            lw=1,
-        )
-        ax.axvline(baseline * 100, color=COLORS["gray"], ls="--", lw=1.2)
-        ax.set_yticks(y, s[col].astype(str))
-        ax.set_xlabel("Subscription rate (%)")
-        ax.set_title(title, loc="left", weight="bold")
-        ax.set_xlim(0, max(50, float(s.hi.max() * 100 + 9)))
-        ax.spines[["top", "right"]].set_visible(False)
-        for i, row in s.iterrows():
-            ax.text(
-                min(row.hi * 100 + 0.6, ax.get_xlim()[1] - 5),
-                i,
-                f"{row.rate:.1%} · n={row.n:,}",
-                va="center",
-                fontsize=9,
-                weight="bold" if focus[i] else "normal",
-                color="#20252A" if focus[i] else "#777",
-            )
-        ax.legend(
-            handles=[
-                Patch(color=COLORS["orange"], label="Above baseline"),
-                Patch(color=COLORS["blue"], label="Below baseline"),
-                Patch(color="#C9CDD1", label="Other groups"),
-                Line2D([0], [0], color=COLORS["gray"], ls="--", label=f"Baseline {baseline:.1%}"),
-            ],
-            frameon=False,
-            fontsize=9,
-            loc="lower right",
-        )
+        _draw_group_rate_panel(ax, frame, col, title, baseline)
     ch = group_rate(frame, "contact").set_index("contact")
     ratio = ch.loc["cellular", "rate"] / ch.loc["telephone", "rate"]
     fig.suptitle(
@@ -136,6 +171,66 @@ def group_rates(frame: pd.DataFrame) -> Figure:
     return fig
 
 
+def _annotate_volume_rate_panel(
+    ax: plt.Axes, ax2: plt.Axes, summary: pd.DataFrame, key: str
+) -> None:
+    """Label call counts and the two highest rate points in a panel.
+
+    Returns:
+        None.
+    """
+    for xi, row in enumerate(summary.itertuples()):
+        ax.text(xi, row.n, f"{row.n:,}", ha="center", va="bottom", fontsize=9, color="#596168")
+    for _, row in summary.nlargest(2, "rate").iterrows():
+        xi = list(summary[key]).index(row[key])
+        ax2.annotate(
+            f"{row.rate:.1%}",
+            (xi, row.rate * 100),
+            xytext=(0, 9),
+            textcoords="offset points",
+            ha="center",
+            fontsize=9,
+            weight="bold",
+            color=COLORS["teal"],
+        )
+
+
+def _draw_volume_rate_panel(
+    ax: plt.Axes, summary: pd.DataFrame, key: str, title: str, baseline: float
+) -> None:
+    """Question this panel answers: how do volume and response rate vary across categories? RQ2; bars show volume and the line shows rate.
+
+    Args:
+        ax: Matplotlib axes receiving this panel.
+        summary: Category summary table.
+        key: Column identifying the category labels.
+        title: Human-readable panel heading.
+        baseline: Overall subscription rate for reference.
+    Returns:
+        None.
+    """
+    x = np.arange(len(summary))
+    ax.bar(x, summary.n, color=COLORS["light"])
+    ax.set_ylabel("Number of calls")
+    ax.set_xticks(x, summary[key].astype(str))
+    ax2 = ax.twinx()
+    ax2.plot(x, summary.rate * 100, color=COLORS["teal"], marker="o", lw=2.4)
+    ax2.errorbar(
+        x,
+        summary.rate * 100,
+        yerr=np.vstack([(summary.rate - summary.lo) * 100, (summary.hi - summary.rate) * 100]),
+        fmt="none",
+        ecolor=COLORS["teal"],
+        capsize=2,
+    )
+    ax2.axhline(baseline * 100, color=COLORS["gray"], ls="--")
+    ax2.set_ylabel("Subscription rate (%)")
+    _annotate_volume_rate_panel(ax, ax2, summary, key)
+    ax.set_title(title, loc="left", weight="bold")
+    ax.spines["top"].set_visible(False)
+    ax2.spines["top"].set_visible(False)
+
+
 def month_prior_outcome(frame: pd.DataFrame) -> Figure:
     """Show call volume and response rate by month and prior outcome (RQ2).
 
@@ -152,39 +247,7 @@ def month_prior_outcome(frame: pd.DataFrame) -> Figure:
         (axes[0], month, "month", "Contact month"),
         (axes[1], prior, "poutcome", "Previous campaign outcome"),
     ]:
-        x = np.arange(len(summary))
-        ax.bar(x, summary.n, color=COLORS["light"])
-        ax.set_ylabel("Number of calls")
-        ax.set_xticks(x, summary[key].astype(str))
-        ax2 = ax.twinx()
-        ax2.plot(x, summary.rate * 100, color=COLORS["teal"], marker="o", lw=2.4)
-        ax2.errorbar(
-            x,
-            summary.rate * 100,
-            yerr=np.vstack([(summary.rate - summary.lo) * 100, (summary.hi - summary.rate) * 100]),
-            fmt="none",
-            ecolor=COLORS["teal"],
-            capsize=2,
-        )
-        ax2.axhline(baseline * 100, color=COLORS["gray"], ls="--")
-        ax2.set_ylabel("Subscription rate (%)")
-        for xi, row in enumerate(summary.itertuples()):
-            ax.text(xi, row.n, f"{row.n:,}", ha="center", va="bottom", fontsize=9, color="#596168")
-        for _, row in summary.nlargest(2, "rate").iterrows():
-            xi = list(summary[key]).index(row[key])
-            ax2.annotate(
-                f"{row.rate:.1%}",
-                (xi, row.rate * 100),
-                xytext=(0, 9),
-                textcoords="offset points",
-                ha="center",
-                fontsize=9,
-                weight="bold",
-                color=COLORS["teal"],
-            )
-        ax.set_title(title, loc="left", weight="bold")
-        ax.spines["top"].set_visible(False)
-        ax2.spines["top"].set_visible(False)
+        _draw_volume_rate_panel(ax, summary, key, title, baseline)
     fig.legend(
         [Patch(color=COLORS["light"]), Line2D([0], [0], color=COLORS["teal"], marker="o")],
         ["Number of calls (left)", "Subscription rate (right)"],
@@ -213,6 +276,168 @@ def month_prior_outcome(frame: pd.DataFrame) -> Figure:
     return fig
 
 
+def _contribution_summary(frame: pd.DataFrame, col: str) -> pd.DataFrame:
+    """Calculate each qualifying category's call share and subscription share.
+
+    Args:
+        frame: Data with category columns and a binary subscription outcome.
+        col: Category to summarize.
+
+    Returns:
+        Six groups with the largest positive or negative share gaps.
+    """
+    data = frame.groupby(col).subscribed.agg(n="size", yes="sum").reset_index()
+    data = data[data.n >= 100].copy()
+    data["call_share"] = data.n / len(frame)
+    data["yes_share"] = data.yes / frame.subscribed.sum()
+    data["gap_pp"] = (data.call_share - data.yes_share) * 100
+    return data.sort_values("gap_pp", ascending=False).head(6).sort_values("gap_pp")
+
+
+def _draw_contribution_points(ax: plt.Axes, data: pd.DataFrame, y: np.ndarray) -> None:
+    """Draw paired points and connectors for the two category shares.
+
+    Args:
+        ax: Axes that receive the comparison points.
+        data: Category share summary.
+        y: Vertical positions for the categories.
+
+    Returns:
+        None.
+    """
+    for yi, (_, row) in zip(y, data.iterrows()):
+        ax.plot(
+            [row.call_share * 100, row.yes_share * 100],
+            [yi, yi],
+            color="#B8BEC4",
+            lw=2,
+            zorder=1,
+        )
+    ax.scatter(
+        data.call_share * 100, y, color=COLORS["blue"], s=34, label="% of all calls", zorder=2
+    )
+    ax.scatter(
+        data.yes_share * 100,
+        y,
+        color=COLORS["orange"],
+        s=34,
+        label="% of all subscriptions",
+        zorder=3,
+    )
+
+
+def _draw_contribution_intervals(
+    ax: plt.Axes, data: pd.DataFrame, frame: pd.DataFrame, y: np.ndarray
+) -> None:
+    """Add Wilson uncertainty intervals to call and subscription shares.
+
+    Args:
+        ax: Axes that receive the interval bars.
+        data: Category share summary.
+        frame: Full data, used to obtain the total call count.
+        y: Vertical positions for the categories.
+
+    Returns:
+        None.
+    """
+    call_ci = [wilson_interval(int(value), len(frame)) for value in data.n]
+    subscription_total = int(frame.subscribed.sum())
+    subscription_ci = [wilson_interval(int(value), subscription_total) for value in data.yes]
+    ax.errorbar(
+        data.call_share * 100,
+        y,
+        xerr=np.array(
+            [
+                [(value - lower) * 100 for value, (lower, upper) in zip(data.call_share, call_ci)],
+                [(upper - value) * 100 for value, (lower, upper) in zip(data.call_share, call_ci)],
+            ]
+        ),
+        fmt="none",
+        ecolor=COLORS["blue"],
+        capsize=1,
+        lw=0.7,
+    )
+    ax.errorbar(
+        data.yes_share * 100,
+        y,
+        xerr=np.array(
+            [
+                [
+                    (value - lower) * 100
+                    for value, (lower, upper) in zip(data.yes_share, subscription_ci)
+                ],
+                [
+                    (upper - value) * 100
+                    for value, (lower, upper) in zip(data.yes_share, subscription_ci)
+                ],
+            ]
+        ),
+        fmt="none",
+        ecolor=COLORS["orange"],
+        capsize=1,
+        lw=0.7,
+    )
+
+
+def _annotate_contribution_points(ax: plt.Axes, data: pd.DataFrame, y: np.ndarray) -> None:
+    """Label points with their corresponding shares.
+
+    Args:
+        ax: Axes containing the contribution points.
+        data: Category share summary.
+        y: Vertical positions for the categories.
+
+    Returns:
+        None.
+    """
+    for x_value, y_value in zip(data.call_share * 100, y):
+        ax.annotate(
+            f"{x_value:.1f}%",
+            (x_value, y_value),
+            xytext=(0, -9),
+            textcoords="offset points",
+            ha="center",
+            fontsize=9,
+            color=COLORS["blue"],
+        )
+    for x_value, y_value in zip(data.yes_share * 100, y):
+        ax.annotate(
+            f"{x_value:.1f}%",
+            (x_value, y_value),
+            xytext=(0, 7),
+            textcoords="offset points",
+            ha="center",
+            fontsize=9,
+            color=COLORS["orange"],
+        )
+
+
+def _draw_contribution_panel(
+    ax: plt.Axes, data: pd.DataFrame, frame: pd.DataFrame, col: str, title: str
+) -> None:
+    """Draw and label one call-share versus subscription-share comparison.
+
+    Args:
+        ax: Axes for the category comparison.
+        data: Category share summary.
+        frame: Full data used for sample-size labels and intervals.
+        col: Category name used for y-axis labels.
+        title: Panel heading.
+
+    Returns:
+        None.
+    """
+    y = np.arange(len(data))
+    _draw_contribution_points(ax, data, y)
+    _draw_contribution_intervals(ax, data, frame, y)
+    _annotate_contribution_points(ax, data, y)
+    ax.set_yticks(y, [f"{value} (n={count:,})" for value, count in zip(data[col], data.n)])
+    ax.set_xlabel("Share (%)")
+    ax.set_title(title, loc="left", weight="bold")
+    ax.legend(frameon=False, fontsize=9)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
 def contribution(frame: pd.DataFrame) -> Figure:
     """Compare each category's call share with its subscription share (RQ1/RQ2).
 
@@ -220,92 +445,11 @@ def contribution(frame: pd.DataFrame) -> Figure:
     """
     _style()
     fig, axes = plt.subplots(2, 2, figsize=(15, 10), dpi=FIGURE_DPI)
-    for ax, col, title in zip(
-        axes.flat,
-        ["month", "contact", "job", "poutcome"],
-        ["By month", "By channel", "By job", "By previous campaign"],
-    ):
-        data = frame.groupby(col).subscribed.agg(n="size", yes="sum").reset_index()
-        data = data[data.n >= 100].copy()
-        data["call_share"] = data.n / len(frame)
-        data["yes_share"] = data.yes / frame.subscribed.sum()
-        data["gap_pp"] = (data.call_share - data.yes_share) * 100
-        data = data.sort_values("gap_pp", ascending=False).head(6).sort_values("gap_pp")
-        y = np.arange(len(data))
-        for yi, (_, row) in zip(y, data.iterrows()):
-            ax.plot(
-                [row.call_share * 100, row.yes_share * 100],
-                [yi, yi],
-                color="#B8BEC4",
-                lw=2,
-                zorder=1,
-            )
-        ax.scatter(
-            data.call_share * 100, y, color=COLORS["blue"], s=34, label="% of all calls", zorder=2
-        )
-        ax.scatter(
-            data.yes_share * 100,
-            y,
-            color=COLORS["orange"],
-            s=34,
-            label="% of all subscriptions",
-            zorder=3,
-        )
-        cci = [wilson_interval(int(v), len(frame)) for v in data.n]
-        yci = [wilson_interval(int(v), int(frame.subscribed.sum())) for v in data.yes]
-        ax.errorbar(
-            data.call_share * 100,
-            y,
-            xerr=np.array(
-                [
-                    [(v - a) * 100 for v, (a, b) in zip(data.call_share, cci)],
-                    [(b - v) * 100 for v, (a, b) in zip(data.call_share, cci)],
-                ]
-            ),
-            fmt="none",
-            ecolor=COLORS["blue"],
-            capsize=1,
-            lw=0.7,
-        )
-        ax.errorbar(
-            data.yes_share * 100,
-            y,
-            xerr=np.array(
-                [
-                    [(v - a) * 100 for v, (a, b) in zip(data.yes_share, yci)],
-                    [(b - v) * 100 for v, (a, b) in zip(data.yes_share, yci)],
-                ]
-            ),
-            fmt="none",
-            ecolor=COLORS["orange"],
-            capsize=1,
-            lw=0.7,
-        )
-        for x0, y0 in zip(data.call_share * 100, y):
-            ax.annotate(
-                f"{x0:.1f}%",
-                (x0, y0),
-                xytext=(0, -9),
-                textcoords="offset points",
-                ha="center",
-                fontsize=9,
-                color=COLORS["blue"],
-            )
-        for x0, y0 in zip(data.yes_share * 100, y):
-            ax.annotate(
-                f"{x0:.1f}%",
-                (x0, y0),
-                xytext=(0, 7),
-                textcoords="offset points",
-                ha="center",
-                fontsize=9,
-                color=COLORS["orange"],
-            )
-        ax.set_yticks(y, [f"{v} (n={n:,})" for v, n in zip(data[col], data.n)])
-        ax.set_xlabel("Share (%)")
-        ax.set_title(title, loc="left", weight="bold")
-        ax.legend(frameon=False, fontsize=9)
-        ax.spines[["top", "right"]].set_visible(False)
+    categories = ["month", "contact", "job", "poutcome"]
+    titles = ["By month", "By channel", "By job", "By previous campaign"]
+    for ax, col, title in zip(axes.flat, categories, titles):
+        data = _contribution_summary(frame, col)
+        _draw_contribution_panel(ax, data, frame, col, title)
     fig.suptitle(
         "The gap between call share and subscription share can inform resource allocation",
         x=0.04,
@@ -316,7 +460,7 @@ def contribution(frame: pd.DataFrame) -> Figure:
     fig.text(
         0.04,
         0.01,
-        "Groups with n≥100; 95% Wilson CIs; historical data only, shown descriptively.",
+        "Groups with n >= 100; 95% Wilson CIs; historical data only, shown descriptively.",
         fontsize=9,
     )
     fig.tight_layout(rect=[0, 0.04, 1, 0.93])
@@ -410,26 +554,37 @@ def macro_correlation(raw: pd.DataFrame, macro: list[str]) -> Figure:
     return fig
 
 
-def forest_plot(odds: pd.DataFrame) -> Figure:
-    """Show adjusted odds ratios and intervals from the logistic model (RQ3).
+def _forest_group(term: str) -> str:
+    """Name the predictor family used to organize the forest plot.
 
-    Read each point relative to the dashed odds-ratio-one line; whiskers show intervals.
+    Args:
+        term: Encoded model coefficient name.
+
+    Returns:
+        A readable family label.
     """
-    _style()
+    if term.startswith("contact_"):
+        return "Channel"
+    if term.startswith("month_"):
+        return "Month"
+    if term.startswith("poutcome_"):
+        return "Previous campaign"
+    if term.startswith(("job_", "marital_", "education_", "housing_", "loan_")):
+        return "Customer"
+    return "Frequency / economic indicators"
+
+
+def _forest_plot_data(odds: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray, list[str]]:
+    """Order the most distant odds ratios and assign their plot colors.
+
+    Args:
+        odds: Coefficients transformed to odds ratios and confidence limits.
+
+    Returns:
+        Ordered rows, their y positions, and colors indicating interval direction.
+    """
     data = odds.copy()
-
-    def family(term: str) -> str:
-        if term.startswith("contact_"):
-            return "Channel"
-        if term.startswith("month_"):
-            return "Month"
-        if term.startswith("poutcome_"):
-            return "Previous campaign"
-        if term.startswith(("job_", "marital_", "education_", "housing_", "loan_")):
-            return "Customer"
-        return "Frequency / economic indicators"
-
-    data["Group"] = data.term.map(family)
+    data["Group"] = data.term.map(_forest_group)
     data["distance"] = np.abs(np.log(data.OR))
     order = ["Channel", "Month", "Previous campaign", "Customer", "Frequency / economic indicators"]
     data = data.nlargest(24, "distance").copy()
@@ -439,12 +594,26 @@ def forest_plot(odds: pd.DataFrame) -> Figure:
     colors = [
         (
             COLORS["neutral"]
-            if r.lo <= 1 <= r.hi
-            else (COLORS["orange"] if r.OR > 1 else COLORS["blue"])
+            if row.lo <= 1 <= row.hi
+            else (COLORS["orange"] if row.OR > 1 else COLORS["blue"])
         )
-        for _, r in data.iterrows()
+        for row in data.itertuples()
     ]
-    fig, ax = plt.subplots(figsize=(10, 9), dpi=FIGURE_DPI)
+    return data, y, colors
+
+
+def _draw_forest_points(ax: plt.Axes, data: pd.DataFrame, y: np.ndarray, colors: list[str]) -> None:
+    """Draw odds-ratio points, intervals, and the equal-odds reference line.
+
+    Args:
+        ax: Axes that receive the forest marks.
+        data: Ordered odds-ratio estimates.
+        y: Vertical position for each estimate.
+        colors: Point colors based on estimate and interval.
+
+    Returns:
+        None.
+    """
     ax.errorbar(
         data.OR,
         y,
@@ -457,7 +626,22 @@ def forest_plot(odds: pd.DataFrame) -> Figure:
     ax.scatter(data.OR, y, c=colors, s=42, zorder=3)
     ax.axvline(1, color="#343A40", ls="--")
     ax.set_xscale("log")
-    ax.set_yticks(y, [f"{g} | {t.replace('_', ' ')}" for g, t in zip(data.Group, data.term)])
+
+
+def _format_forest_axes(ax: plt.Axes, data: pd.DataFrame, y: np.ndarray) -> None:
+    """Add readable labels, title, and legend to the forest plot.
+
+    Args:
+        ax: Forest plot axes.
+        data: Ordered estimates and predictor family labels.
+        y: Vertical positions for each estimate.
+
+    Returns:
+        None.
+    """
+    ax.set_yticks(
+        y, [f"{group} | {term.replace('_', ' ')}" for group, term in zip(data.Group, data.term)]
+    )
     ax.set_xlabel("Odds ratio (log scale), CI 95% robust HC1")
     ax.set_title("Associations in the logistic regression model", loc="left", weight="bold")
     ax.legend(
@@ -480,6 +664,18 @@ def forest_plot(odds: pd.DataFrame) -> Figure:
         loc="lower right",
     )
     ax.spines[["top", "right"]].set_visible(False)
+
+
+def forest_plot(odds: pd.DataFrame) -> Figure:
+    """Show adjusted odds ratios and intervals from the logistic model (RQ3).
+
+    Read each point relative to the dashed odds-ratio-one line; whiskers show intervals.
+    """
+    _style()
+    data, y, colors = _forest_plot_data(odds)
+    fig, ax = plt.subplots(figsize=(10, 9), dpi=FIGURE_DPI)
+    _draw_forest_points(ax, data, y, colors)
+    _format_forest_axes(ax, data, y)
     fig.tight_layout()
     return fig
 
@@ -567,6 +763,82 @@ def sigmoid_example(raw: pd.DataFrame) -> Figure:
     return fig
 
 
+def _draw_roc_axis(ax: plt.Axes, fpr: np.ndarray, tpr: np.ndarray, auc: float) -> None:
+    """Draw the ROC curve and random-ranking reference.
+
+    Args:
+        ax: Axes for the ROC chart.
+        fpr: False-positive rates across score thresholds.
+        tpr: True-positive rates across score thresholds.
+
+    Returns:
+        None.
+    """
+    ax.plot(fpr, tpr, color=COLORS["teal"], lw=2.4, label=f"AUC={auc:.3f}")
+    ax.plot([0, 1], [0, 1], color=COLORS["gray"], ls="--", label="Random")
+    ax.set(title="ROC on 20% test set", xlabel="False positive rate", ylabel="True positive rate")
+    ax.legend(frameon=False)
+
+
+def _draw_gain_axis(ax: plt.Axes, gains: pd.DataFrame) -> None:
+    """Draw cumulative gain against random selection.
+
+    Args:
+        ax: Axes for the cumulative-gain chart.
+        gains: Ranked contact fractions, gain values, and lift values.
+
+    Returns:
+        None.
+    """
+    ax.plot(
+        gains.contact_fraction * 100,
+        gains.gain * 100,
+        color=COLORS["orange"],
+        lw=2.4,
+        label="Logistic score",
+    )
+    ax.plot([0, 100], [0, 100], color=COLORS["gray"], ls="--", label="Random selection")
+    ax.set(
+        title="Cumulative gain",
+        xlabel="% of calls prioritized",
+        ylabel="% of subscriptions captured",
+        xlim=(0, 100),
+        ylim=(0, 100),
+    )
+    ax.legend(frameon=False)
+    for fraction in [0.1, 0.2]:
+        index = int(np.ceil(fraction * len(gains)))
+        value = gains.gain.iloc[index - 1]
+        ax.scatter([fraction * 100], [value * 100], color=COLORS["dark"])
+        ax.annotate(
+            f"{fraction:.0%} -> {value:.1%}",
+            (fraction * 100, value * 100),
+            xytext=(6, 7),
+            textcoords="offset points",
+            fontsize=9,
+        )
+
+
+def _draw_lift_axis(ax: plt.Axes, gains: pd.DataFrame) -> None:
+    """Draw cumulative lift and the random-selection reference.
+
+    Args:
+        ax: Axes for the lift chart.
+        gains: Ranked contact fractions and lift values.
+
+    Returns:
+        None.
+    """
+    ax.plot(gains.contact_fraction * 100, gains.lift, color=COLORS["blue"], lw=2.4)
+    ax.axhline(1, color=COLORS["gray"], ls="--")
+    ax.set(
+        title="Cumulative lift",
+        xlabel="% of calls prioritized",
+        ylabel="Lift over random selection",
+        xlim=(0, 100),
+    )
+
+
 def ranking_evaluation(y_true: np.ndarray, probabilities: np.ndarray) -> Figure:
     """Validate score ranking with ROC, cumulative gain, and lift (RQ3).
 
@@ -574,50 +846,13 @@ def ranking_evaluation(y_true: np.ndarray, probabilities: np.ndarray) -> Figure:
     lift compares capture with random selection.
     """
     _style()
-    fpr, tpr, _ = roc_curve(y_true, probabilities)
-    gl = gain_lift(y_true, probabilities)
+    auc = float(roc_auc_score(y_true, probabilities))
+    false_positive_rate, true_positive_rate, _ = roc_curve(y_true, probabilities)
+    gains = gain_lift(y_true, probabilities)
     fig, axes = plt.subplots(1, 3, figsize=(17, 5), dpi=FIGURE_DPI)
-    axes[0].plot(fpr, tpr, color=COLORS["teal"], lw=2.4, label="Logistic score")
-    axes[0].plot([0, 1], [0, 1], color=COLORS["gray"], ls="--", label="Random")
-    axes[0].set(
-        title="ROC on 20% test set", xlabel="False positive rate", ylabel="True positive rate"
-    )
-    axes[0].legend(frameon=False)
-    axes[1].plot(
-        gl.contact_fraction * 100,
-        gl.gain * 100,
-        color=COLORS["orange"],
-        lw=2.4,
-        label="Logistic score",
-    )
-    axes[1].plot([0, 100], [0, 100], color=COLORS["gray"], ls="--", label="Random selection")
-    axes[1].set(
-        title="Cumulative gain",
-        xlabel="% of calls prioritized",
-        ylabel="% of subscriptions captured",
-        xlim=(0, 100),
-        ylim=(0, 100),
-    )
-    axes[1].legend(frameon=False)
-    for frac in [0.1, 0.2]:
-        k = int(np.ceil(frac * len(gl)))
-        val = gl.gain.iloc[k - 1]
-        axes[1].scatter([frac * 100], [val * 100], color=COLORS["dark"])
-        axes[1].annotate(
-            f"{frac:.0%} → {val:.1%}",
-            (frac * 100, val * 100),
-            xytext=(6, 7),
-            textcoords="offset points",
-            fontsize=9,
-        )
-    axes[2].plot(gl.contact_fraction * 100, gl.lift, color=COLORS["blue"], lw=2.4)
-    axes[2].axhline(1, color=COLORS["gray"], ls="--")
-    axes[2].set(
-        title="Cumulative lift",
-        xlabel="% of calls prioritized",
-        ylabel="Lift over random selection",
-        xlim=(0, 100),
-    )
+    _draw_roc_axis(axes[0], false_positive_rate, true_positive_rate, auc)
+    _draw_gain_axis(axes[1], gains)
+    _draw_lift_axis(axes[2], gains)
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
     fig.suptitle("Ranking evaluation on the test set", x=0.04, ha="left", weight="bold")

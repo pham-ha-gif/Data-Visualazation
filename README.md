@@ -16,6 +16,30 @@ This repository contains the reproducible analysis deliverable: source data, not
 | Which steps generated the figures? | Notebook 02 generates Figures 01-06; Notebook 03 generates Figures 07-11. The figure index below maps each file to its plotting function. Notebook 01 creates the processed data and VIF audit tables used by later steps. |
 | Which assumptions and checks matter? | `duration` is excluded to prevent post-call leakage; `pdays=999` is treated as a no-prior-contact sentinel; VIF screening checks predictor overlap; numeric scaling uses training-set statistics; HC1 robust standard errors are used for model intervals; a sensitivity fit adds `previously_contacted`. See the notebook explanations and [`docs/DECISIONS.md`](docs/DECISIONS.md). |
 
+## Findings
+
+| Research question | Finding | Evidence and limits |
+|---|---|---|
+| **RQ1 — How do subscription rates differ across customer groups and contact channels?** | Rates were 14.7% for cellular calls and 5.2% for telephone calls. They were highest for students (31.4%) and retired customers (25.2%), and lowest for blue-collar customers (6.9%). | Figure 02 compares rates for channel, job, and education; Figure 04 compares group shares of calls and subscriptions. These are descriptive differences, not causal effects. Figure 06 is only a CPA scenario based on equal assumed call costs. |
+| **RQ2 — How do rates vary by contact month and previous campaign outcome?** | Rates ranged from 6.4% in May to roughly 44–51% in March, September, October, and December. The raw rate after a previous campaign success was 65.11% (n=1,373; 95% Wilson CI 62.55%–67.59%), versus 14.2% after failure and 8.8% when no prior outcome was recorded. | Figures 03 and 05 show month and prior-outcome patterns, including their combination with contact channel. The dataset spans multiple years but the month chart does not resolve year-specific trends, so stable seasonality cannot be inferred. |
+| **RQ3 — Which associations remain after adjustment?** | In the primary logistic fit, prior campaign success had adjusted OR 4.65 (95% CI 3.75–5.76) versus prior failure. With `previously_contacted` added in the sensitivity fit, this fell to OR 1.75 (95% CI 1.11–2.75). The adjusted telephone-versus-cellular OR was 0.621, compared with crude OR 0.319. Test ROC-AUC was 0.797. | Figures 07–10 show predictor overlap and odds-ratio comparisons; Figure 11 checks test-set ranking. The sensitivity change shows dependence on contact-history specification. Calibration was not assessed, and observational associations do not establish causation. |
+
+### Figure → RQ → conclusion
+
+| Figure | RQ | Conclusion supported |
+|---|---|---|
+| 01 — Outcome distribution | RQ1, RQ2 (baseline) | Subscriptions are a minority outcome (overall rate 11.27%), providing context for subgroup rates. |
+| 02 — Group rates | RQ1 | Rates differ by channel, job, and education; cellular, student, and retired groups have higher observed rates. |
+| 03 — Month and prior outcome | RQ2 | Rates vary across months and are much higher after previous campaign success. |
+| 04 — Call/subscription shares | RQ1, RQ2 | Some groups contribute a different share of subscriptions than their share of calls. |
+| 05 — Channel × prior outcome heatmap | RQ2 | Prior-outcome patterns vary across contact channels; small cells should be read with their uncertainty. |
+| 06 — CPA scenario | RQ1 (scenario) | Under equal assumed call costs, higher response rates imply lower illustrative CPA; this is not observed spending. |
+| 07 — Macro correlation | RQ3 (model check) | Macro predictors overlap, motivating screening before the adjusted model. |
+| 08 — Adjusted ORs | RQ3 | Several associations remain conditional on the other included features. |
+| 09 — Crude vs adjusted OR | RQ3 | Adjustment changes the telephone/cellular contrast, showing the crude comparison does not capture the same association. |
+| 10 — Sigmoid and 2×2 example | RQ3 (interpretation) | Illustrates how logistic regression maps predictors to probabilities and how a crude OR is calculated. |
+| 11 — ROC, gain, and lift | RQ3 (ranking check) | The fitted model separates and ranks outcomes on the test set (ROC-AUC 0.797); this does not assess calibration or causality. |
+
 ## Quick start
 
 Verified with Python 3.15.2. From the repository root:
