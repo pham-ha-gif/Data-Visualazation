@@ -1,0 +1,22 @@
+# Bytecode and tool caches
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Local environments and editor settings
+.venv/
+venv/
+.vscode/
+
+# Regenerated data and local audit artifacts
+data/processed/
+results/
+tmp/
+
+# Dataset notes for the older bank-full version; not used with bank-additional-full.csv
+data/bank-names.txt
+
+# Instructor handout and generated local paper copy
+Paper (3).pdf
