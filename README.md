@@ -118,9 +118,3 @@ See [`docs/GLOSSARY.md`](docs/GLOSSARY.md) for plain-language definitions and ex
 - S. Moro, P. Rita, and P. Cortez, “Bank Marketing” [Dataset], UCI Machine Learning Repository, 2014. [Dataset page and license](https://archive.ics.uci.edu/dataset/222/bank+marketing), DOI: [10.24432/C5K306](https://doi.org/10.24432/C5K306).
 - H. White, “A Heteroskedasticity-Consistent Covariance Matrix Estimator and a Direct Test for Heteroskedasticity,” *Econometrica*, vol. 48, no. 4, 1980.
 - E. B. Wilson, “Probable Inference, the Law of Succession, and Statistical Inference,” *Journal of the American Statistical Association*, vol. 22, no. 158, 1927.
-
-## AI assistance and my own contribution
-
-AI tools assisted with code cleanup, documentation, and reproducibility checks. The student remains responsible for understanding and verifying the analysis and for describing their own decisions.
-
-> **TODO(student):** In your own words, list which research questions, data choices, analytical decisions, and conclusions you made or independently checked. Explain any AI-generated suggestions you changed or rejected.
